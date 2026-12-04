@@ -1,15 +1,16 @@
 import { useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArchiveRestore, Boxes, Cpu, HardDrive, Loader2, MemoryStick, MoreHorizontal, Pencil, Plus, Plug, RefreshCw, Server, Trash2, TriangleAlert, Unplug } from "lucide-react";
+import { ArchiveRestore, Cpu, HardDrive, Loader2, MemoryStick, MoreHorizontal, Pencil, Plus, Plug, RefreshCw, Server, Trash2, TriangleAlert, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { AppDialog } from "@/components/app-form";
+import { AppsTable } from "@/components/apps-table";
 import { Confirm } from "@/components/confirm";
 import { Code } from "@/components/copy";
 import { PageHeader } from "@/components/page-header";
 import { PortsPanel } from "@/components/ports-panel";
 import { RestoreDialog } from "@/components/restore-dialog";
 import { ServerDialog } from "@/components/server-dialog";
-import { AppState, ServerDot, serverLabels } from "@/components/status";
+import { ServerDot, serverLabels } from "@/components/status";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,10 +22,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { message, toastError } from "@/lib/errors";
-import { bytes, duration, percent, release } from "@/lib/format";
+import { bytes, duration, percent } from "@/lib/format";
 import { useNav } from "@/lib/nav";
 import { keys, useApps, useOverview, usePorts, useServerLink } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -344,79 +344,6 @@ function OverviewCards({ serverId, data }: { serverId: string; data: Overview | 
           </button>
         </div>
       </Card>
-    </div>
-  );
-}
-
-function AppsTable({ serverId, apps, onCreate }: { serverId: string; apps: ReturnType<typeof useApps>; onCreate: () => void }) {
-  const { go } = useNav();
-  if (apps.isError) {
-    return <p className="text-destructive selectable text-sm">{message(apps.error)}</p>;
-  }
-  if (!apps.data) {
-    return (
-      <div className="space-y-2">
-        {Array.from({ length: 3 }, (_, i) => (
-          <Skeleton key={i} className="h-9 w-full" />
-        ))}
-      </div>
-    );
-  }
-  if (apps.data.length === 0) {
-    return (
-      <div className="text-muted-foreground flex flex-col items-center gap-3 rounded-xl border border-dashed py-14 text-sm">
-        <span className="bg-primary/10 text-primary flex size-11 items-center justify-center rounded-full">
-          <Boxes className="size-5" />
-        </span>
-        这台服务器上还没有应用
-        <Button size="sm" variant="outline" onClick={onCreate}>
-          <Plus />
-          新建应用
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <div className="surface overflow-hidden">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>应用</TableHead>
-            <TableHead>端口</TableHead>
-            <TableHead>版本</TableHead>
-            <TableHead>状态</TableHead>
-            <TableHead className="text-right">内存</TableHead>
-            <TableHead className="text-right">运行时长</TableHead>
-            <TableHead className="text-right">自启</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {apps.data.map((a) => (
-            <TableRow key={a.app.name} className="group cursor-pointer" onClick={() => go({ server: serverId, app: a.app.name })}>
-              <TableCell className="max-w-72">
-                <div className="group-hover:text-primary font-medium transition-colors">
-                  {a.app.name}
-                  {a.error && <span className="text-destructive ml-2 text-xs font-normal">{a.error}</span>}
-                </div>
-                {a.app.note && (
-                  <div className="text-muted-foreground truncate text-xs" title={a.app.note}>
-                    {a.app.note.split("\n")[0]}
-                  </div>
-                )}
-              </TableCell>
-              <TableCell className="font-mono">{a.app.port || "-"}</TableCell>
-              <TableCell className="font-mono text-xs">{release(a.current)}</TableCell>
-              <TableCell>
-                <AppState status={a.status} current={a.current} />
-                {a.status.restarts > 0 && <span className="text-warning ml-2 text-xs">重启 {a.status.restarts} 次</span>}
-              </TableCell>
-              <TableCell className="text-right tabular-nums">{a.status.active === "active" ? bytes(a.status.memory) : "-"}</TableCell>
-              <TableCell className="text-right tabular-nums">{a.status.active === "active" ? duration(a.status.uptime) : "-"}</TableCell>
-              <TableCell className="text-muted-foreground text-right">{a.status.enabled ? "开" : "关"}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
     </div>
   );
 }
