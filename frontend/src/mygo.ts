@@ -552,6 +552,29 @@ export interface StatusChange {
 /** Step is a stage of a deploy. */
 export type Step = "check" | "upload" | "link" | "stop" | "backup" | "switch" | "start" | "health" | "rollback" | "cleanup";
 
+/** Task is stored on the server alongside its timer and service. */
+export interface Task {
+  id: string;
+  name: string;
+  /** HH:MM, in the server's timezone */
+  time: string;
+  /** daily or a three-letter weekday */
+  day: string;
+  /** backup or script */
+  kind: string;
+  /** absolute directory for a backup */
+  source: string;
+  script: string;
+}
+
+export interface TaskStatus {
+  task: Task;
+  active: string;
+  next: string;
+  last: string;
+  result: string;
+}
+
 /** TestResult is what a test connection found. */
 export interface TestResult {
   fingerprint: string;
@@ -583,6 +606,9 @@ export const Servers = {
   /** Delete forgets a server. Its apps keep running. */
   delete(id: string): Promise<void> {
     return call("Servers.Delete", id);
+  },
+  deleteTask(id: string, taskID: string): Promise<void> {
+    return call("Servers.DeleteTask", id, taskID);
   },
   /**
    * Disconnect closes the connection to a server and keeps it closed until
@@ -630,6 +656,12 @@ export const Servers = {
    */
   save(in_: ServerInput): Promise<ServerView> {
     return call("Servers.Save", in_);
+  },
+  saveTask(id: string, task: Task): Promise<void> {
+    return call("Servers.SaveTask", id, task);
+  },
+  tasks(id: string): Promise<TaskStatus[]> {
+    return call("Servers.Tasks", id);
   },
   /**
    * Test connects with the given settings, without saving them, and returns

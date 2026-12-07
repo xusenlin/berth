@@ -7,6 +7,7 @@ export const keys = {
   connect: (id: string) => ["connect", id] as const,
   overview: (id: string) => ["overview", id] as const,
   ports: (id: string) => ["ports", id] as const,
+  tasks: (id: string) => ["tasks", id] as const,
   apps: (id: string) => ["apps", id] as const,
   app: (id: string, name: string) => ["app", id, name] as const,
   releases: (id: string, name: string) => ["releases", id, name] as const,
@@ -56,7 +57,7 @@ export function useServerLink(id: string) {
   const [busy, setBusy] = useState(false);
 
   const forget = () => {
-    for (const k of [keys.connect(id), keys.overview(id), keys.apps(id), keys.ports(id)]) qc.removeQueries({ queryKey: k });
+    for (const k of [keys.connect(id), keys.overview(id), keys.apps(id), keys.ports(id), keys.tasks(id)]) qc.removeQueries({ queryKey: k });
   };
   /** connect connects again, after an error or the user's disconnect. */
   const connect = async () => {

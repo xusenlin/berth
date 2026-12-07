@@ -7,6 +7,7 @@ import { AppsTable } from "@/components/apps-table";
 import { Confirm } from "@/components/confirm";
 import { Code } from "@/components/copy";
 import { PageHeader } from "@/components/page-header";
+import { TasksPanel } from "@/components/tasks-panel";
 import { PortsPanel } from "@/components/ports-panel";
 import { RestoreDialog } from "@/components/restore-dialog";
 import { ServerDialog } from "@/components/server-dialog";
@@ -71,6 +72,7 @@ export function ServerPage({ serverId }: { serverId: string }) {
                 qc.invalidateQueries({ queryKey: keys.overview(serverId) });
                 qc.invalidateQueries({ queryKey: keys.apps(serverId) });
                 qc.invalidateQueries({ queryKey: keys.ports(serverId) });
+                qc.invalidateQueries({ queryKey: keys.tasks(serverId) });
               }}
             >
               <RefreshCw className={cn(connecting && "animate-spin")} />
@@ -106,7 +108,7 @@ export function ServerPage({ serverId }: { serverId: string }) {
                     </DropdownMenuItem>
                   }
                   title={`删除 ${s.name}？`}
-                  description="只从 Berth 中移除这台服务器和保存的密码。服务器上的应用会继续运行，重新添加后即可恢复管理。"
+                  description="只从 Berth 中移除这台服务器和保存的密码。服务器上的应用和定时任务会继续运行，重新添加后即可恢复管理。"
                   action="删除"
                   destructive
                   onConfirm={() => del.mutate()}
@@ -173,6 +175,7 @@ export function ServerPage({ serverId }: { serverId: string }) {
                 <TabsTrigger value="ports">
                   端口 {ports.data && <span className="text-muted-foreground">{ports.data.listeners.filter((l) => l.proto === "tcp").length}</span>}
                 </TabsTrigger>
+                <TabsTrigger value="tasks">定时任务</TabsTrigger>
               </TabsList>
               {tab === "apps" && (
                 <div className="flex gap-2">
@@ -192,6 +195,9 @@ export function ServerPage({ serverId }: { serverId: string }) {
             </TabsContent>
             <TabsContent value="ports" className="mt-4">
               <PortsPanel serverId={serverId} ports={ports.data} />
+            </TabsContent>
+            <TabsContent value="tasks" className="mt-4">
+              <TasksPanel serverId={serverId} env={env} />
             </TabsContent>
           </Tabs>
         )}
@@ -228,10 +234,10 @@ function EnvBanners({ serverId, env }: { serverId: string; env: Env }) {
     return (
       <Alert>
         <TriangleAlert className="text-warning!" />
-        <AlertTitle>服务器重启后应用不会自动启动</AlertTitle>
+        <AlertTitle>普通用户的后台任务需要开启 linger</AlertTitle>
         <AlertDescription>
           <p>
-            以普通用户 {env.user} 登录时，应用运行在用户级 systemd 中，需要开启 linger 才能开机启动。
+            以普通用户 {env.user} 登录时，开启 linger 后，应用和定时任务在退出登录后仍可运行，服务器重启后也会自动启动。
             {env.sudo === "" && " 该用户没有 sudo，需要管理员执行下面的命令。"}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
