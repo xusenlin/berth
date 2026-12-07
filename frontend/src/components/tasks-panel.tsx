@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { BackupDirectoryInput } from "@/components/backup-directory-input";
 import { Confirm } from "@/components/confirm";
 import { Button } from "@/components/ui/button";
 import {
@@ -238,7 +239,7 @@ function TaskEditor({
           {task.kind === "backup" ? (
             <div className="space-y-2">
               <Label htmlFor="task-source">要备份的目录</Label>
-              <Input id="task-source" value={task.source} required onChange={(e) => update("source", e.target.value)} />
+              <BackupDirectoryInput serverId={serverId} home={home} value={task.source} onChange={(path) => update("source", path)} />
               <p className="text-muted-foreground selectable break-all text-xs">
                 tar.gz 文件保存在服务器的 {backupDir(home, task.id)}。备份成功后清理超过 7 天的归档。
               </p>

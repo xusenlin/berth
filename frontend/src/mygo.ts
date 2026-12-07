@@ -610,6 +610,10 @@ export const Servers = {
   deleteTask(id: string, taskID: string): Promise<void> {
     return call("Servers.DeleteTask", id, taskID);
   },
+  /** Directories returns the immediate subdirectory names for the backup picker. */
+  directories(id: string, dir: string): Promise<string[]> {
+    return call("Servers.Directories", id, dir);
+  },
   /**
    * Disconnect closes the connection to a server and keeps it closed until
    * Reconnect, also after a restart.

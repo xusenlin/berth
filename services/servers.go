@@ -303,3 +303,12 @@ func (s *Servers) Ports(ctx context.Context, id string) (Ports, error) {
 	}
 	return p, nil
 }
+
+// Directories returns the immediate subdirectory names for the backup picker.
+func (s *Servers) Directories(ctx context.Context, id, dir string) ([]string, error) {
+	c, _, err := s.B.client(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return server.Directories(ctx, c, dir)
+}
