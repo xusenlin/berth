@@ -5,7 +5,12 @@ package e2e
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -40,14 +45,34 @@ func TestServerSchedules(t *testing.T) {
 			id := hex.EncodeToString(key[:])
 			tmp := run("mktemp -d")
 			source := tmp + "/demo 'files'"
-			dest := m.Env.Home + "/berth-backups/" + id
-			defer m.C.Output(ctx, "rm -rf -- "+ssh.Quote(tmp)+" "+ssh.Quote(dest))
+			legacyDir := m.Env.Home + "/berth-backups/" + id
+			dest := m.Env.Home + "/berth-backups/每日备份-" + id
+			defer m.C.Output(ctx, "rm -rf -- "+ssh.Quote(tmp)+" "+ssh.Quote(dest)+" "+ssh.Quote(legacyDir))
 			run("mkdir -p " + ssh.Quote(source) + " && echo hello > " + ssh.Quote(source+"/data"))
 			task := schedule.Task{ID: id, Name: "每日备份", Kind: "backup", Source: source, Day: "daily", Time: "03:11"}
 			if err := m.Save(ctx, task); err != nil {
 				t.Fatal(err)
 			}
 			defer m.Delete(ctx, id)
+			if latest, err := m.Latest(ctx, id); err != nil || latest != nil {
+				t.Fatalf("new task artifact: %+v, %v", latest, err)
+			}
+			localFile := filepath.Join(t.TempDir(), "download")
+			downloadLatest := func() (*schedule.Artifact, []byte) {
+				t.Helper()
+				a, err := m.Latest(ctx, id)
+				if err != nil || a == nil {
+					t.Fatalf("latest: %+v %v", a, err)
+				}
+				if err := m.Download(ctx, a, localFile); err != nil {
+					t.Fatal(err)
+				}
+				content, err := os.ReadFile(localFile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return a, content
+			}
 			run("mkdir -p " + ssh.Quote(dest) + " && touch -d '9 days ago' " + ssh.Quote(dest+"/backup-expired.tar.gz"))
 			start := m.Env.Systemctl() + " start berth-task-" + id + ".service"
 			run(start)
@@ -73,11 +98,37 @@ func TestServerSchedules(t *testing.T) {
 					t.Fatal("missing task")
 				}
 			}
+			task.BackupDir = dest
 			check(true)
+			archive, compressed := downloadLatest()
+			if got := run("sha256sum " + ssh.Quote(dest+"/"+archive.Name)); strings.Fields(got)[0] != fmt.Sprintf("%x", sha256.Sum256(compressed)) {
+				t.Fatal("downloaded archive differs from server")
+			}
+
+			// Pre-upgrade metadata has no backupDir. Re-saving installs the
+			// named destination without moving the old archives.
+			task.BackupDir = ""
+			legacy, err := json.Marshal(task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			meta := m.Env.UnitDir() + "/berth-tasks/" + id + ".json"
+			run("printf '%s\\n' " + ssh.Quote(string(legacy)) + " > " + ssh.Quote(meta))
+			run("mkdir -p " + ssh.Quote(legacyDir) + " && touch " + ssh.Quote(legacyDir+"/backup-existing.tar.gz"))
+			task.BackupDir = legacyDir
+			check(true)
+			if err := m.Save(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			task.BackupDir = dest
+			check(true)
+			run("test -f " + ssh.Quote(legacyDir+"/backup-existing.tar.gz"))
+
+			task.BackupDir = dest
 			task.Day = "Wed"
 			task.Kind = "script"
 			task.Source = ""
-			task.Script = "printf '%s' \"$HOME\" > " + ssh.Quote(source+"/owner")
+			task.Script = "printf '%s' \"$HOME\" > " + ssh.Quote(source+"/owner") + "\nprintf 'snapshot' > \"$BERTH_BACKUP_DIR/my backup.sql\""
 			if err := m.Save(ctx, task); err != nil {
 				t.Fatal(err)
 			}
@@ -86,12 +137,48 @@ func TestServerSchedules(t *testing.T) {
 			if got := run("cat " + ssh.Quote(source+"/owner")); got != m.Env.Home {
 				t.Fatal(got)
 			}
+			latest, content := downloadLatest()
+			if latest.Name != "my backup.sql" || string(content) != "snapshot" {
+				t.Fatalf("script artifact: %+v %q", latest, content)
+			}
+			rows, err := m.List(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, row := range rows {
+				if row.Task.ID == id && row.Latest != nil && row.Latest.Name == latest.Name {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("latest missing from task list")
+			}
 			invalid := task
 			invalid.Script = "if then"
 			if err := m.Save(ctx, invalid); err == nil {
 				t.Fatal("invalid script accepted")
 			}
 			check(true)
+			task.Script = "echo partial > \"$BERTH_BACKUP_DIR/my backup.sql\"\nexit 1"
+			if err := m.Save(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.C.Output(ctx, start); err == nil {
+				t.Fatal("expected script failure")
+			}
+			latest, content = downloadLatest()
+			if string(content) != "snapshot" {
+				t.Fatalf("failed run published %q", content)
+			}
+			run("rm -- " + ssh.Quote(dest+"/artifacts/"+latest.Name))
+			if err := m.Download(ctx, latest, localFile); err == nil {
+				t.Fatal("missing artifact download succeeded")
+			}
+			previous, err := os.ReadFile(localFile)
+			if err != nil || string(previous) != "snapshot" {
+				t.Fatal("failed download replaced local file")
+			}
 			if err := m.Delete(ctx, id); err != nil {
 				t.Fatal(err)
 			}

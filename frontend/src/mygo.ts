@@ -70,6 +70,12 @@ export interface AppStatus {
   cpu: number;
 }
 
+/** Artifact describes a completed file published by a scheduled task. */
+export interface Artifact {
+  name: string;
+  size: number;
+}
+
 /** AuthType is how Berth logs in to a server. */
 export type AuthType = "password" | "key" | "agent";
 
@@ -565,9 +571,12 @@ export interface Task {
   /** absolute directory for a backup */
   source: string;
   script: string;
+  /** BackupDir is the destination of the currently installed script. Save always recomputes it. */
+  backupDir?: string;
 }
 
 export interface TaskStatus {
+  latest?: Artifact;
   task: Task;
   active: string;
   next: string;
@@ -595,6 +604,10 @@ export const Servers = {
   appsDiskUsage(id: string): Promise<number> {
     return call("Servers.AppsDiskUsage", id);
   },
+  /** BackupDirectory previews where a saved backup task will write its archives. */
+  backupDirectory(home: string, name: string, taskID: string): Promise<string> {
+    return call("Servers.BackupDirectory", home, name, taskID);
+  },
   /**
    * Connect connects to a server, if it is not already, and returns it with
    * its environment. It does not reconnect a server the user disconnected:
@@ -620,6 +633,13 @@ export const Servers = {
    */
   disconnect(id: string): Promise<void> {
     return call("Servers.Disconnect", id);
+  },
+  /**
+   * DownloadLatestBackup asks for a local destination and downloads the latest
+   * completed artifact of this task. An empty result means the user cancelled.
+   */
+  downloadLatestBackup(id: string, taskID: string): Promise<string> {
+    return call("Servers.DownloadLatestBackup", id, taskID);
   },
   /**
    * EnableLinger enables linger for the login user, so user services start

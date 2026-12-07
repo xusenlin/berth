@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/xusenlin/berth/core/server"
 	"github.com/xusenlin/berth/core/ssh"
@@ -25,14 +27,17 @@ type Task struct {
 	Kind   string `json:"kind"`   // backup or script
 	Source string `json:"source"` // absolute directory for a backup
 	Script string `json:"script"`
+	// BackupDir is the destination of the currently installed script. Save always recomputes it.
+	BackupDir string `json:"backupDir,omitempty"`
 }
 
 type TaskStatus struct {
-	Task   Task   `json:"task"`
-	Active string `json:"active"`
-	Next   string `json:"next"`
-	Last   string `json:"last"`
-	Result string `json:"result"`
+	Latest *Artifact `json:"latest,omitempty"`
+	Task   Task      `json:"task"`
+	Active string    `json:"active"`
+	Next   string    `json:"next"`
+	Last   string    `json:"last"`
+	Result string    `json:"result"`
 }
 
 var idPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -68,6 +73,29 @@ func (t Task) calendar() (string, error) {
 		return "", errors.New("任务类型无效")
 	}
 	return calendar, nil
+}
+
+// BackupDirectory returns the same path for the editor preview and the installed
+// script. Reserve bytes for the full ID within Linux's 255-byte filename limit.
+func BackupDirectory(home, name, id string) string {
+	if !idPattern.MatchString(id) || strings.TrimSpace(name) == "" {
+		return ""
+	}
+	var prefix strings.Builder
+	for _, r := range strings.TrimSpace(name) {
+		if r == '/' || r == '\\' || unicode.IsControl(r) {
+			r = '_'
+		}
+		if prefix.Len()+utf8.RuneLen(r) > 255-1-len(id) {
+			break
+		}
+		prefix.WriteRune(r)
+	}
+	label := strings.Trim(prefix.String(), ". ")
+	if label == "" {
+		label = "备份"
+	}
+	return path.Join(home, "berth-backups", label+"-"+id)
 }
 
 // Resolve both paths so a symlink cannot put the archive inside its own source.
@@ -113,7 +141,7 @@ func (m Manager) run(ctx context.Context, script string) (string, error) {
 }
 
 func (m Manager) List(ctx context.Context) ([]TaskStatus, error) {
-	out, err := m.run(ctx, `[ -d "$store" ] || exit 0
+	out, err := m.run(ctx, m.artifactLookup()+`[ -d "$store" ] || exit 0
 exec 9<"$store"
 flock -s 9
 for file in "$store"/*.json; do
@@ -122,6 +150,9 @@ for file in "$store"/*.json; do
  cat "$file"
  ctl show "$unit.timer" -p ActiveState -p NextElapseUSecRealtime
  ctl show "$unit.service" -p Result -p ExecMainExitTimestamp
+ printf 'Latest='
+ latest "${id%.json}"
+ echo
  echo
 done
 `)
@@ -138,9 +169,18 @@ done
 		if err := json.Unmarshal([]byte(lines[0]), &row.Task); err != nil {
 			return nil, fmt.Errorf("读取任务配置：%w", err)
 		}
+		if row.Task.Kind == "backup" && row.Task.BackupDir == "" {
+			// Older scripts still write to the ID-only directory until saved again.
+			row.Task.BackupDir = path.Join(m.Env.Home, "berth-backups", row.Task.ID)
+		}
 		for _, line := range lines[1:] {
 			key, value, _ := strings.Cut(line, "=")
 			switch key {
+			case "Latest":
+				row.Latest, err = parseArtifact(value)
+				if err != nil {
+					return nil, err
+				}
 			case "ActiveState":
 				row.Active = value
 			case "NextElapseUSecRealtime":
@@ -164,10 +204,12 @@ func (m Manager) Save(ctx context.Context, t Task) error {
 	taskDir := m.Env.UnitDir() + "/berth-tasks"
 	script := strings.ReplaceAll(t.Script, "\r\n", "\n")
 	check := ""
+	t.BackupDir = BackupDirectory(m.Env.Home, t.Name, t.ID)
 	if t.Kind == "backup" {
-		dest := m.Env.Home + "/berth-backups/" + t.ID
-		check = backupPaths(t.Source, dest)
+		check = backupPaths(t.Source, t.BackupDir)
 		script = "set -eu\numask 077\n" + check + archiveDirectory
+	} else {
+		script = scriptWithArtifacts(script, t.BackupDir)
 	}
 	data, err := json.Marshal(t)
 	if err != nil {

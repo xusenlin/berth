@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, Pencil, Plus, Trash2 } from "lucide-react";
+import { CalendarClock, Download, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { BackupDirectoryInput } from "@/components/backup-directory-input";
 import { Confirm } from "@/components/confirm";
@@ -18,8 +18,9 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { message, toastError } from "@/lib/errors";
+import { bytes } from "@/lib/format";
 import { keys } from "@/lib/queries";
-import { Servers, type Env, type Task } from "@/mygo";
+import { Apps, Servers, type Artifact, type Env, type Task } from "@/mygo";
 
 const days: Record<string, string> = {
   daily: "每天",
@@ -31,7 +32,6 @@ const days: Record<string, string> = {
   Sat: "每周六",
   Sun: "每周日",
 };
-const backupDir = (home: string, id: string) => `${home}/berth-backups/${id}`;
 
 export function TasksPanel({ serverId, env }: { serverId: string; env: Env }) {
   const qc = useQueryClient();
@@ -82,7 +82,7 @@ export function TasksPanel({ serverId, env }: { serverId: string; env: Env }) {
           这台服务器还没有定时任务
         </div>
       )}
-      {tasks.data?.map(({ task, active, next, last, result }) => (
+      {tasks.data?.map(({ task, active, next, last, result, latest }) => (
         <div key={task.id} className="surface flex items-start justify-between gap-3 p-4">
           <div className="min-w-0 space-y-1">
             <div className="flex items-center gap-2">
@@ -94,9 +94,10 @@ export function TasksPanel({ serverId, env }: { serverId: string; env: Env }) {
             </p>
             {task.kind === "backup" && (
               <p className="text-muted-foreground selectable break-all text-xs">
-                {task.source} → {backupDir(env.home, task.id)}
+                {task.source} → {task.backupDir}
               </p>
             )}
+            {latest && <DownloadBackup serverId={serverId} taskId={task.id} artifact={latest} />}
             {next && <p className="text-muted-foreground text-xs">下次执行 {next}</p>}
             {last && (
               <p className={result === "success" ? "text-muted-foreground text-xs" : "text-destructive text-xs"}>
@@ -136,6 +137,32 @@ export function TasksPanel({ serverId, env }: { serverId: string; env: Env }) {
   );
 }
 
+function DownloadBackup({ serverId, taskId, artifact }: { serverId: string; taskId: string; artifact: Artifact }) {
+  const qc = useQueryClient();
+  const download = useMutation({
+    mutationFn: () => Servers.downloadLatestBackup(serverId, taskId),
+    onSuccess: (file) => {
+      if (file) toast.success("备份已下载", {
+        description: file,
+        action: { label: "显示文件", onClick: () => { void Apps.reveal(file).catch((e) => toastError(e)); } },
+      });
+    },
+    onError: (e) => {
+      toastError(e);
+      qc.invalidateQueries({ queryKey: keys.tasks(serverId) });
+    },
+  });
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button type="button" size="sm" variant="outline" disabled={download.isPending} onClick={() => download.mutate()}>
+        {download.isPending ? <Loader2 className="animate-spin" /> : <Download />}
+        {download.isPending ? "正在下载…" : "下载最近备份"}
+      </Button>
+      <span className="text-muted-foreground truncate text-xs" title={artifact.name}>{artifact.name} · {bytes(artifact.size)}</span>
+    </div>
+  );
+}
+
 function TaskEditor({
   initial,
   existing,
@@ -151,6 +178,11 @@ function TaskEditor({
 }) {
   const qc = useQueryClient();
   const [task, setTask] = useState(initial);
+  const directory = useQuery({
+    queryKey: ["backup-directory-preview", home, task.name, task.id],
+    queryFn: () => Servers.backupDirectory(home, task.name, task.id),
+    enabled: task.kind === "backup" && !!task.name.trim(),
+  });
   function update(key: keyof Task, value: string) {
     setTask((t) => ({ ...t, [key]: value }));
   }
@@ -240,9 +272,14 @@ function TaskEditor({
             <div className="space-y-2">
               <Label htmlFor="task-source">要备份的目录</Label>
               <BackupDirectoryInput serverId={serverId} home={home} value={task.source} onChange={(path) => update("source", path)} />
-              <p className="text-muted-foreground selectable break-all text-xs">
-                tar.gz 文件保存在服务器的 {backupDir(home, task.id)}。备份成功后清理超过 7 天的归档。
-              </p>
+              {directory.data && (
+                <p className="text-muted-foreground selectable break-all text-xs">
+                  保存到 {directory.data}。备份成功后清理该目录中超过 7 天的归档。
+                </p>
+              )}
+              {initial.backupDir && directory.data && directory.data !== initial.backupDir && (
+                <p className="text-muted-foreground selectable break-all text-xs">已有归档保留在 {initial.backupDir}。</p>
+              )}
               <p className="text-muted-foreground text-xs">
                 按文件打包。运行中的数据库可用 Shell 脚本调用数据库的备份工具。
               </p>
@@ -258,6 +295,9 @@ function TaskEditor({
                 value={task.script}
                 onChange={(e) => update("script", e.target.value)}
               />
+              <p className="text-muted-foreground text-xs">
+                将备份文件写入 <code>"$BERTH_BACKUP_DIR"</code>。脚本成功退出后，任务列表可下载最近的文件。
+              </p>
             </div>
           )}
           {save.isError && (
