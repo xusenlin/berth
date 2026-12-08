@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/xusenlin/berth/core/ssh"
 )
@@ -70,8 +71,37 @@ func (m Manager) Latest(ctx context.Context, id string) (*Artifact, error) {
 	return parseArtifact(out)
 }
 
+// DownloadProgress counts bytes written for the artifact resolved at download time.
+type DownloadProgress struct {
+	Name    string `json:"name"`
+	Written int64  `json:"written"`
+	Total   int64  `json:"total"`
+}
+
+type downloadWriter struct {
+	dst        io.Writer
+	progress   DownloadProgress
+	lastUpdate time.Time
+	report     func(DownloadProgress)
+}
+
+func (w *downloadWriter) Write(p []byte) (int, error) {
+	n, err := w.dst.Write(p)
+	w.progress.Written += int64(n)
+	if w.report != nil && n > 0 && w.progress.Written < w.progress.Total && time.Since(w.lastUpdate) >= 150*time.Millisecond {
+		w.lastUpdate = time.Now()
+		w.report(w.progress)
+	}
+	return n, err
+}
+
 // Download publishes the local file only after SSH and the size check succeed.
 func (m Manager) Download(ctx context.Context, a *Artifact, dest string) error {
+	return m.DownloadWithProgress(ctx, a, dest, nil)
+}
+
+// DownloadWithProgress reports completion only after publishing the local file.
+func (m Manager) DownloadWithProgress(ctx context.Context, a *Artifact, dest string, report func(DownloadProgress)) error {
 	if a == nil || a.remotePath == "" {
 		return errors.New("没有可下载的备份")
 	}
@@ -81,11 +111,13 @@ func (m Manager) Download(ctx context.Context, a *Artifact, dest string) error {
 	}
 	defer os.Remove(tmp.Name())
 	cmd := "file=" + ssh.Quote(a.remotePath) + "\n[ -f \"$file\" ] && [ ! -L \"$file\" ] || { echo '备份文件已不存在' >&2; exit 1; }; exec cat -- \"$file\""
-	var n int64
+	w := downloadWriter{dst: tmp, progress: DownloadProgress{Name: a.Name, Total: a.Size}, report: report}
+	if report != nil {
+		report(w.progress)
+	}
 	res, err := m.C.Pipe(ctx, cmd, nil, func(r io.Reader) error {
-		var copyErr error
-		n, copyErr = io.Copy(tmp, r)
-		return copyErr
+		_, err := io.Copy(&w, r)
+		return err
 	})
 	closeErr := tmp.Close()
 	if err != nil {
@@ -97,10 +129,16 @@ func (m Manager) Download(ctx context.Context, a *Artifact, dest string) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if n != a.Size {
-		return fmt.Errorf("备份文件大小已变化（预期 %d 字节，实际 %d 字节），请重试", a.Size, n)
+	if w.progress.Written != a.Size {
+		return fmt.Errorf("备份文件大小已变化（预期 %d 字节，实际 %d 字节），请重试", a.Size, w.progress.Written)
 	}
-	return os.Rename(tmp.Name(), dest)
+	if err := os.Rename(tmp.Name(), dest); err != nil {
+		return err
+	}
+	if report != nil {
+		report(w.progress)
+	}
+	return nil
 }
 
 // Scripts write into a private staging directory. A failed run cannot replace

@@ -41,7 +41,7 @@ func (s *Servers) BackupDirectory(home, name, taskID string) string {
 
 // DownloadLatestBackup asks for a local destination and downloads the latest
 // completed artifact of this task. An empty result means the user cancelled.
-func (s *Servers) DownloadLatestBackup(ctx context.Context, id, taskID string) (string, error) {
+func (s *Servers) DownloadLatestBackup(ctx context.Context, id, taskID string, progress *mygo.Channel[schedule.DownloadProgress]) (string, error) {
 	c, env, err := s.B.client(ctx, id)
 	if err != nil {
 		return "", err
@@ -67,7 +67,7 @@ func (s *Servers) DownloadLatestBackup(ctx context.Context, id, taskID string) (
 	if err != nil || dest == "" {
 		return "", err
 	}
-	if err = m.Download(ctx, a, dest); err != nil {
+	if err = m.DownloadWithProgress(ctx, a, dest, func(p schedule.DownloadProgress) { _ = progress.Send(p) }); err != nil {
 		return "", err
 	}
 	return dest, nil

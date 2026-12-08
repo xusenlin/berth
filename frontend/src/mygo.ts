@@ -116,6 +116,13 @@ export interface Disk {
   avail: number;
 }
 
+/** DownloadProgress counts bytes written for the artifact resolved at download time. */
+export interface DownloadProgress {
+  name: string;
+  written: number;
+  total: number;
+}
+
 /** Entry is one line of an app's log. */
 export interface Entry {
   /** Time is in milliseconds since the Unix epoch. */
@@ -638,8 +645,8 @@ export const Servers = {
    * DownloadLatestBackup asks for a local destination and downloads the latest
    * completed artifact of this task. An empty result means the user cancelled.
    */
-  downloadLatestBackup(id: string, taskID: string): Promise<string> {
-    return call("Servers.DownloadLatestBackup", id, taskID);
+  downloadLatestBackup(id: string, taskID: string, progress: Channel<DownloadProgress>): Promise<string> {
+    return call("Servers.DownloadLatestBackup", id, taskID, progress);
   },
   /**
    * EnableLinger enables linger for the login user, so user services start

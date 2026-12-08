@@ -64,8 +64,22 @@ func TestServerSchedules(t *testing.T) {
 				if err != nil || a == nil {
 					t.Fatalf("latest: %+v %v", a, err)
 				}
-				if err := m.Download(ctx, a, localFile); err != nil {
+				var updates []schedule.DownloadProgress
+				if err := m.DownloadWithProgress(ctx, a, localFile, func(p schedule.DownloadProgress) { updates = append(updates, p) }); err != nil {
 					t.Fatal(err)
+				}
+				if len(updates) < 2 || updates[0].Written != 0 || updates[len(updates)-1].Written != a.Size {
+					t.Fatalf("incomplete progress: %+v", updates)
+				}
+				var previous int64
+				for _, p := range updates {
+					if p.Name != a.Name || p.Total != a.Size || p.Written < previous || p.Written > p.Total {
+						t.Fatalf("invalid progress: %+v", p)
+					}
+					previous = p.Written
+				}
+				if a.Size > 1<<20 && len(updates) < 3 {
+					t.Fatal("missing intermediate progress")
 				}
 				content, err := os.ReadFile(localFile)
 				if err != nil {
@@ -75,6 +89,7 @@ func TestServerSchedules(t *testing.T) {
 			}
 			run("mkdir -p " + ssh.Quote(dest) + " && touch -d '9 days ago' " + ssh.Quote(dest+"/backup-expired.tar.gz"))
 			start := m.Env.Systemctl() + " start berth-task-" + id + ".service"
+			run("dd if=/dev/urandom of=" + ssh.Quote(source+"/sample") + " bs=1M count=2 status=none")
 			run(start)
 			run("test ! -e " + ssh.Quote(dest+"/backup-expired.tar.gz"))
 			if got := run("tar -xOzf " + ssh.Quote(dest) + "/backup-*.tar.gz ./data"); got != "hello" {

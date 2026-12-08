@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Channel } from "mygo-runtime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Download, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -15,12 +16,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { message, toastError } from "@/lib/errors";
 import { bytes } from "@/lib/format";
 import { keys } from "@/lib/queries";
-import { Apps, Servers, type Artifact, type Env, type Task } from "@/mygo";
+import { Apps, Servers, type Artifact, type DownloadProgress, type Env, type Task } from "@/mygo";
 
 const days: Record<string, string> = {
   daily: "每天",
@@ -139,8 +141,12 @@ export function TasksPanel({ serverId, env }: { serverId: string; env: Env }) {
 
 function DownloadBackup({ serverId, taskId, artifact }: { serverId: string; taskId: string; artifact: Artifact }) {
   const qc = useQueryClient();
+  const [progress, setProgress] = useState<DownloadProgress | null>(null);
   const download = useMutation({
-    mutationFn: () => Servers.downloadLatestBackup(serverId, taskId),
+    mutationFn: () => {
+      setProgress(null);
+      return Servers.downloadLatestBackup(serverId, taskId, new Channel<DownloadProgress>(setProgress));
+    },
     onSuccess: (file) => {
       if (file) toast.success("备份已下载", {
         description: file,
@@ -152,13 +158,28 @@ function DownloadBackup({ serverId, taskId, artifact }: { serverId: string; task
       qc.invalidateQueries({ queryKey: keys.tasks(serverId) });
     },
   });
+  const transfer = download.isPending ? progress : null;
+  const percent = transfer && transfer.total > 0 ? Math.floor(100 * transfer.written / transfer.total) : 0;
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Button type="button" size="sm" variant="outline" disabled={download.isPending} onClick={() => download.mutate()}>
-        {download.isPending ? <Loader2 className="animate-spin" /> : <Download />}
-        {download.isPending ? "正在下载…" : "下载最近备份"}
-      </Button>
-      <span className="text-muted-foreground truncate text-xs" title={artifact.name}>{artifact.name} · {bytes(artifact.size)}</span>
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={download.isPending} onClick={() => download.mutate()}>
+          {download.isPending ? <Loader2 className="animate-spin" /> : <Download />}
+          {download.isPending ? (transfer ? "正在下载…" : "准备下载…") : "下载最近备份"}
+        </Button>
+        <span className="text-muted-foreground truncate text-xs" title={transfer?.name ?? artifact.name}>
+          {transfer?.name ?? artifact.name} · {bytes(transfer?.total ?? artifact.size)}
+        </span>
+      </div>
+      {transfer && (
+        <div className="max-w-sm space-y-1">
+          <Progress value={percent} aria-label="备份下载进度" />
+          <div className="text-muted-foreground flex justify-between gap-3 text-xs tabular-nums">
+            <span>已下载 {bytes(transfer.written)} / {bytes(transfer.total)}</span>
+            <span>{percent}%</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
