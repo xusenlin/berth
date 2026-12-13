@@ -75,7 +75,7 @@ type Preflight struct {
 }
 
 // keepBackups is how many backups of shared/ each app keeps.
-const keepBackups = 20
+const keepBackups = 3
 
 var (
 	locks  sync.Map // server/app → *sync.Mutex
@@ -540,9 +540,19 @@ func baseOf(p string) string {
 }
 
 func backupScript(p app.Paths, backup string) string {
+	tmp := ssh.Quote(backup + ".tmp")
+	shared := ssh.Quote(p.Shared)
 	return "set -e; mkdir -p " + ssh.Quote(p.Backups) +
-		"; tar -czf " + ssh.Quote(backup+".tmp") + " --exclude=./.env -C " + ssh.Quote(p.Shared) + " ." +
-		"; mv " + ssh.Quote(backup+".tmp") + " " + ssh.Quote(backup) +
+		"; if tar --version 2>/dev/null | grep -q 'GNU tar'; then" +
+		" if command -v pigz >/dev/null 2>&1; then" +
+		" tar -I 'pigz -1' -cf " + tmp + " --exclude=./.env -C " + shared + " .;" +
+		" else" +
+		" tar -I 'gzip -1' -cf " + tmp + " --exclude=./.env -C " + shared + " .;" +
+		" fi;" +
+		" else" +
+		" tar -czf " + tmp + " --exclude=./.env -C " + shared + " .;" +
+		" fi" +
+		"; mv " + tmp + " " + ssh.Quote(backup) +
 		fmt.Sprintf("; ls -1t %s/*.tar.gz 2>/dev/null | tail -n +%d | xargs -r rm -f", ssh.Quote(p.Backups), keepBackups+1)
 }
 

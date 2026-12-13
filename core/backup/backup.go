@@ -218,7 +218,12 @@ func Create(ctx context.Context, m *app.Manager, serverID string, server ServerI
 	for i, x := range paths {
 		q[i] = ssh.Quote(x)
 	}
-	cmd := "cd " + ssh.Quote(p.Dir) + " && tar -czf - --exclude=shared/.env " + strings.Join(q, " ")
+	args := "--exclude=shared/.env " + strings.Join(q, " ")
+	cmd := "cd " + ssh.Quote(p.Dir) + " && " +
+		"if tar --version 2>/dev/null | grep -q 'GNU tar'; then " +
+		"if command -v pigz >/dev/null 2>&1; then tar -I 'pigz -1' -cf - " + args + "; " +
+		"else tar -I 'gzip -1' -cf - " + args + "; fi; " +
+		"else tar -czf - " + args + "; fi"
 	var done int64
 	var last time.Time
 	res, err := m.C.Pipe(ctx, cmd, nil, func(r io.Reader) error {

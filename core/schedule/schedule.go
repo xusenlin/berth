@@ -112,7 +112,15 @@ const archiveDirectory = `mkdir -p -- "$dest"
 tmp=$(mktemp "$dest/.partial.XXXXXXXX")
 trap 'rm -f -- "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
-tar -czf "$tmp" -C "$source" .
+if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+  if command -v pigz >/dev/null 2>&1; then
+    tar -I 'pigz -1' -cf "$tmp" -C "$source" .
+  else
+    tar -I 'gzip -1' -cf "$tmp" -C "$source" .
+  fi
+else
+  tar -czf "$tmp" -C "$source" .
+fi
 mv -- "$tmp" "$dest/backup-$(date -u +%Y%m%dT%H%M%SZ)-${tmp##*.}.tar.gz"
 find "$dest" -maxdepth 1 -type f -name 'backup-*.tar.gz' -mmin +10080 -delete
 `
