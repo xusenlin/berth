@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Archive, ChevronLeft, ExternalLink, Loader2, Play, Plug, RotateCw, Square, TriangleAlert, Unplug } from "lucide-react";
+import { Archive, ChevronLeft, ExternalLink, Globe, Loader2, Play, Plug, RefreshCw, RotateCw, Square, TriangleAlert, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { AppForm } from "@/components/app-form";
 import { BackupDialog } from "@/components/backup-dialog";
@@ -35,9 +35,10 @@ export function AppPage({ serverId, name }: { serverId: string; name: string }) 
   const act = useMutation({
     mutationFn: (a: Action) => Apps.do(serverId, name, a),
     onSuccess: (_, a) => {
-      toast.success({ start: "已启动", stop: "已停止", restart: "已重启" }[a]);
+      toast.success({ start: "已启动", stop: "已停止", restart: "已重启", reload: "已热重载" }[a]);
       qc.invalidateQueries({ queryKey: keys.app(serverId, name) });
       qc.invalidateQueries({ queryKey: keys.apps(serverId) });
+      if (a === "reload") qc.invalidateQueries({ queryKey: keys.domains(serverId) });
     },
     onError: (e) => toastError(e),
   });
@@ -57,12 +58,23 @@ export function AppPage({ serverId, name }: { serverId: string; name: string }) 
                 <Archive />
                 备份
               </Button>
-              {d.app.port ? (
+              {d.app.preset === "caddy" ? (
+                <Button size="sm" variant="ghost" onClick={() => go({ server: serverId, tab: "domains" })}>
+                  <Globe />
+                  域名管理
+                </Button>
+              ) : d.app.port ? (
                 <Button size="sm" variant="ghost" onClick={() => Apps.open(serverId, d.app.port!).catch(toastError)} title={`http://${server?.host}:${d.app.port}`}>
                   <ExternalLink />
                   打开
                 </Button>
               ) : null}
+              {(d.app.reloadCommand || d.app.preset === "caddy") && (
+                <Button size="sm" variant="ghost" title="热重载配置" disabled={act.isPending || d.status.active !== "active"} onClick={() => act.mutate("reload")}>
+                  {pending === "reload" ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+                  热重载
+                </Button>
+              )}
               {running ? (
                 <Button size="sm" variant="ghost" disabled={act.isPending} onClick={() => act.mutate("stop")}>
                   {pending === "stop" ? <Loader2 className="animate-spin" /> : <Square />}
@@ -240,7 +252,9 @@ function OverviewTab({ serverId, info, host, onDeploy }: { serverId: string; inf
       <div className="surface grid grid-cols-1 items-center gap-y-3.5 p-5 text-sm md:grid-cols-[8rem_1fr]">
         <span className="text-muted-foreground">访问地址</span>
         <span>
-          {a.port ? (
+          {a.preset === "caddy" ? (
+            "在域名管理中绑定域名后，通过 HTTPS 访问目标应用"
+          ) : a.port ? (
             <>
               <Code>{`http://${host}:${a.port}`}</Code>
               <span className="text-muted-foreground ml-2 text-xs">外网打不开时，请检查云厂商安全组和防火墙是否放开 {a.port}</span>
@@ -297,7 +311,9 @@ function SettingsTab({ serverId, info }: { serverId: string; info: Info }) {
           await Apps.update(serverId, a);
           await qc.invalidateQueries({ queryKey: keys.app(serverId, name) });
           qc.invalidateQueries({ queryKey: keys.ports(serverId) });
-          if (running) {
+          const needsRestart = a.entry !== initial.entry || a.args !== initial.args || (a.port ?? 0) !== (initial.port ?? 0) ||
+            a.restart !== initial.restart || JSON.stringify(a.env) !== JSON.stringify(initial.env);
+          if (running && needsRestart) {
             toast.success("已保存，重启后生效", {
               action: { label: "立即重启", onClick: () => Apps.do(serverId, name, "restart").then(() => toast.success("已重启"), toastError) },
             });

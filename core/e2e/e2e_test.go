@@ -185,14 +185,15 @@ func run(t *testing.T, user string, mode server.Mode) {
 		p = app.PickPort(18500, 18999, used) // apart from the root test's app
 	}
 	a, err := m.Create(ctx, app.App{
-		Name:   "e2e",
-		Entry:  "testapp",
-		Args:   "--http=0.0.0.0:{{port}} --data={{shared}}/data/starts.log",
-		Port:   p,
-		Env:    map[string]string{"GREETING": `hi "there" $HOME`},
-		Shared: []string{"data", "README.txt"},
-		Health: app.Health{Type: app.HealthHTTP, Path: "/health", Timeout: 10},
-		Backup: true,
+		Name:          "e2e",
+		Entry:         "testapp",
+		ReloadCommand: "/usr/bin/touch {{shared}}/reload-ok",
+		Args:          "--http=0.0.0.0:{{port}} --data={{shared}}/data/starts.log",
+		Port:          p,
+		Env:           map[string]string{"GREETING": `hi "there" $HOME`},
+		Shared:        []string{"data", "README.txt"},
+		Health:        app.Health{Type: app.HealthHTTP, Path: "/health", Timeout: 10},
+		Backup:        true,
 		// Autostart stays on to check enable.
 		Autostart:    true,
 		KeepReleases: 2,
@@ -221,6 +222,12 @@ func run(t *testing.T, user string, mode server.Mode) {
 	}
 	if got := get(t, c, p, "/health"); got != "ok v1" {
 		t.Fatalf("v1 health = %q", got)
+	}
+	if err := m.Do(ctx, "e2e", app.ActionReload); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Output(ctx, "test -f ~/senlinApps/e2e/shared/reload-ok"); err != nil {
+		t.Fatal("ExecReload did not run", err)
 	}
 	rel1 := res.Release
 	ls, err := server.Listeners(ctx, c)
@@ -392,6 +399,9 @@ func run(t *testing.T, user string, mode server.Mode) {
 	}
 	if st, _ := m.Status(ctx, "e2e"); st.Running() {
 		t.Errorf("still running after stop: %+v", st)
+	}
+	if err := m.Do(ctx, "e2e", app.ActionReload); err == nil {
+		t.Fatal("reloaded a stopped app")
 	}
 	if err := m.Do(ctx, "e2e", app.ActionStart); err != nil {
 		t.Fatal(err)

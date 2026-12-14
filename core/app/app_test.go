@@ -169,3 +169,28 @@ func TestNormalizeNote(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestReloadUnit(t *testing.T) {
+	a := App{Name: "api", Entry: "api", Port: 9000}
+	if strings.Contains(RenderUnit(a, rootEnv), "ExecReload=") {
+		t.Fatal("reload should be opt-in")
+	}
+	for _, tc := range []struct{ command, want string }{
+		{"bin/api reload --port {{port}} --config {{shared}}/cfg --ratio 50%", "/home/deploy/senlinApps/api/current/bin/api reload --port 9000 --config /home/deploy/senlinApps/api/shared/cfg --ratio 50%%"},
+		{"/bin/kill -HUP $MAINPID", "/bin/kill -HUP $MAINPID"},
+	} {
+		a.ReloadCommand = tc.command
+		if err := a.Normalize(); err != nil {
+			t.Fatal(err)
+		}
+		if unit := RenderUnit(a, userEnv); !strings.Contains(unit, "\nExecReload="+tc.want+"\n") {
+			t.Fatal(unit)
+		}
+	}
+	for _, bad := range []string{"../api reload", "api reload\nExecStart=/bin/true", "/bad/../path", "api reload\\", "api\x00"} {
+		a.ReloadCommand = bad
+		if a.Normalize() == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

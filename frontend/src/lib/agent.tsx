@@ -62,7 +62,7 @@ const tools: Record<string, ToolInfo> = {
   run_command: { label: "执行只读命令", icon: SquareTerminal },
 };
 
-const actions: Record<string, string> = { start: "启动应用", stop: "停止应用", restart: "重启应用" };
+const actions: Record<string, string> = { start: "启动应用", stop: "停止应用", restart: "重启应用", reload: "热重载应用" };
 
 export function toolInfo(c: Activity): ToolInfo {
   const t = tools[c.tool] ?? { label: c.tool, icon: ActivityIcon };
@@ -96,6 +96,9 @@ export function AgentProvider({ children }: { children: ReactNode }) {
         return;
       }
       setCalls((cs) => cs.map((c) => (c.id === a.id ? { ...c, ...a } : c)));
+      if (a.server && a.app === "caddy" && tools[a.tool]?.writes) {
+        qc.invalidateQueries({ queryKey: ["domains", a.server] });
+      }
       if (a.state === "done" && a.server && tools[a.tool]?.writes) {
         for (const k of ["apps", "app", "releases", "ports", "shared"]) qc.invalidateQueries({ queryKey: [k, a.server] });
       }

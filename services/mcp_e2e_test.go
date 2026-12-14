@@ -114,6 +114,29 @@ func TestMCPEndToEnd(t *testing.T) {
 	}
 	first := out.Release
 
+	// The MCP action must use the configured ExecReload, never restart.
+	action := map[string]any{"server": "e2e", "app": name, "action": "reload"}
+	call("app_action", action, false)
+	reload := "/usr/bin/touch {{shared}}/reloaded-{{port}}"
+	if text := call("update_app", map[string]any{"server": "e2e", "app": name, "reloadCommand": reload}, true); !strings.Contains(text, reload) {
+		t.Fatalf("missing reloadCommand: %s", text)
+	}
+	var before struct{ Status struct{ PID int } }
+	if err := json.Unmarshal([]byte(call("get_app", map[string]any{"server": "e2e", "app": name}, true)), &before); err != nil {
+		t.Fatal(err)
+	}
+	var after struct{ PID int }
+	if err := json.Unmarshal([]byte(call("app_action", action, true)), &after); err != nil || after.PID == 0 || after.PID != before.Status.PID {
+		t.Fatal("reload changed PID", before, after, err)
+	}
+	if text := call("list_shared_files", map[string]any{"server": "e2e", "app": name}, true); !strings.Contains(text, "reloaded-18") {
+		t.Fatal("reload did not run", text)
+	}
+	call("update_app", map[string]any{"server": "e2e", "app": name, "reloadCommand": "/bin/false"}, true)
+	call("app_action", action, false)
+	call("update_app", map[string]any{"server": "e2e", "app": name, "reloadCommand": ""}, true)
+	call("app_action", action, false)
+
 	if text := call("query_logs", map[string]any{"server": "e2e", "app": name, "since": "5m"}, true); !strings.Contains(text, "testapp v1") || !strings.Contains(text, "GREETING=hello") {
 		t.Errorf("logs of v1:\n%s", text)
 	}

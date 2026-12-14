@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/xusenlin/berth/core/app"
 	"github.com/xusenlin/berth/core/backup"
 	"github.com/xusenlin/berth/core/deploy"
+	"github.com/xusenlin/berth/core/domains"
 	"github.com/xusenlin/berth/core/logs"
 )
 
@@ -75,6 +77,15 @@ func (a *Apps) Update(ctx context.Context, serverID string, spec app.App) (app.A
 	if err != nil {
 		return app.App{}, err
 	}
+	if spec.Preset == "caddy" && spec.Name == "caddy" {
+		if spec.ReloadCommand != "" && spec.ReloadCommand != domains.ReloadCommand {
+			return app.App{}, fmt.Errorf("内置 Caddy 使用预设的热重载命令")
+		}
+		spec.ReloadCommand = domains.ReloadCommand
+	}
+	if err := domains.ProtectTarget(ctx, m, strings.TrimSpace(spec.Name), spec.Port); err != nil {
+		return app.App{}, err
+	}
 	return m.Update(ctx, spec)
 }
 
@@ -93,14 +104,27 @@ func (a *Apps) Delete(ctx context.Context, serverID, name string) error {
 	if err != nil {
 		return err
 	}
+	if err := domains.ProtectTarget(ctx, m, name, 0); err != nil {
+		return err
+	}
 	return m.Delete(ctx, name)
 }
 
-// Do starts, stops or restarts an app.
+// Do runs a lifecycle action for an app.
 func (a *Apps) Do(ctx context.Context, serverID, name string, action app.Action) error {
 	m, err := a.B.manager(ctx, serverID)
 	if err != nil {
 		return err
+	}
+	if action == app.ActionReload {
+		unlock, ok := deploy.LockApp(serverID, name)
+		if !ok {
+			return fmt.Errorf("%s 正在执行其他操作，请稍后重试", name)
+		}
+		defer unlock()
+		if name == "caddy" {
+			return domains.Reload(ctx, m)
+		}
 	}
 	return m.Do(ctx, name, action)
 }
@@ -251,12 +275,15 @@ func (a *Apps) ReadShared(ctx context.Context, serverID, name, path string) (app
 
 // WriteShared saves a text file of an app's shared/ directory. modTime is
 // the one ReadShared returned, 0 to create the file.
-func (a *Apps) WriteShared(ctx context.Context, serverID, name, path, content string, modTime int64) (app.FileContent, error) {
+func (a *Apps) WriteShared(ctx context.Context, serverID, name, rel, content string, modTime int64) (app.FileContent, error) {
 	m, err := a.B.manager(ctx, serverID)
 	if err != nil {
 		return app.FileContent{}, err
 	}
-	return m.WriteShared(ctx, name, path, content, modTime)
+	if name == "caddy" && path.Clean(strings.TrimSpace(rel)) == "Caddyfile" {
+		return domains.WriteConfig(ctx, serverID, m, content, modTime)
+	}
+	return m.WriteShared(ctx, name, rel, content, modTime)
 }
 
 // BackupEstimate measures what a backup of an app would hold.

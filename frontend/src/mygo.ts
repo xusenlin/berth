@@ -5,7 +5,7 @@ import { call, event, type Channel } from "mygo-runtime";
 // ---- Types ----
 
 /** Action is a lifecycle command. */
-export type Action = "start" | "stop" | "restart";
+export type Action = "start" | "stop" | "restart" | "reload";
 
 /**
  * Activity is a tool call of an agent. The start and the end of a call
@@ -35,6 +35,7 @@ export interface App {
   name: string;
   entry: string;
   args: string;
+  reloadCommand?: string;
   port?: number;
   env: Record<string, string>;
   shared: string[];
@@ -80,6 +81,18 @@ export interface Artifact {
 export type AuthType = "password" | "key" | "agent";
 
 /**
+ * Binding records the port as published. An app changing port must not
+ * silently move the route to a new upstream when another domain is edited.
+ */
+export interface Binding {
+  host: string;
+  app: string;
+  port: number;
+  /** ExtraUpstreams are displayed read-only. Only the first target is editable. */
+  extraUpstreams?: string;
+}
+
+/**
  * Build is what a Go program records about its build: see
  * debug/buildinfo.
  */
@@ -95,6 +108,12 @@ export interface Build {
   time?: string;
   /** Modified is set when the working tree had uncommitted changes. */
   modified?: boolean;
+}
+
+export interface Certificate {
+  invalid: boolean;
+  expires: string;
+  error: string;
 }
 
 /** Info is what reading an archive found. */
@@ -114,6 +133,16 @@ export interface Disk {
   total: number;
   used: number;
   avail: number;
+}
+
+export interface DomainState {
+  bundled: string;
+  problem: string;
+  release: string;
+  running: boolean;
+  revision: string;
+  bindings: Binding[];
+  certificates: Record<string, Certificate>;
 }
 
 /** DownloadProgress counts bytes written for the artifact resolved at download time. */
@@ -615,6 +644,9 @@ export const Servers = {
   backupDirectory(home: string, name: string, taskID: string): Promise<string> {
     return call("Servers.BackupDirectory", home, name, taskID);
   },
+  changeDomain(id: string, revision: string, previous: string, replacement: Binding | null): Promise<void> {
+    return call("Servers.ChangeDomain", id, revision, previous, replacement);
+  },
   /**
    * Connect connects to a server, if it is not already, and returns it with
    * its environment. It does not reconnect a server the user disconnected:
@@ -641,6 +673,9 @@ export const Servers = {
   disconnect(id: string): Promise<void> {
     return call("Servers.Disconnect", id);
   },
+  domains(id: string): Promise<DomainState> {
+    return call("Servers.Domains", id);
+  },
   /**
    * DownloadLatestBackup asks for a local destination and downloads the latest
    * completed artifact of this task. An empty result means the user cancelled.
@@ -654,6 +689,9 @@ export const Servers = {
    */
   enableLinger(id: string): Promise<Env> {
     return call("Servers.EnableLinger", id);
+  },
+  installCaddy(id: string, release: string, progress: Channel<Event>): Promise<Result> {
+    return call("Servers.InstallCaddy", id, release, progress);
   },
   /** List returns all servers. */
   list(): Promise<ServerView[]> {
@@ -730,7 +768,7 @@ export const Apps = {
   deploy(serverID: string, name: string, file: string, progress: Channel<Event>): Promise<Result> {
     return call("Apps.Deploy", serverID, name, file, progress);
   },
-  /** Do starts, stops or restarts an app. */
+  /** Do runs a lifecycle action for an app. */
   do(serverID: string, name: string, action: Action): Promise<void> {
     return call("Apps.Do", serverID, name, action);
   },
@@ -830,8 +868,8 @@ export const Apps = {
    * WriteShared saves a text file of an app's shared/ directory. modTime is
    * the one ReadShared returned, 0 to create the file.
    */
-  writeShared(serverID: string, name: string, path: string, content: string, modTime: number): Promise<FileContent> {
-    return call("Apps.WriteShared", serverID, name, path, content, modTime);
+  writeShared(serverID: string, name: string, rel: string, content: string, modTime: number): Promise<FileContent> {
+    return call("Apps.WriteShared", serverID, name, rel, content, modTime);
   },
 } as const;
 

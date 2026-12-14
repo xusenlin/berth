@@ -45,19 +45,20 @@ type Health struct {
 
 // App is the content of an app's app.json.
 type App struct {
-	Name         string            `json:"name"`
-	Entry        string            `json:"entry"`
-	Args         string            `json:"args"`
-	Port         int               `json:"port,omitempty"`
-	Env          map[string]string `json:"env"`
-	Shared       []string          `json:"shared"`
-	Autostart    bool              `json:"autostart"`
-	Restart      Restart           `json:"restart"`
-	Health       Health            `json:"health"`
-	Backup       bool              `json:"backup"`
-	KeepReleases int               `json:"keepReleases"`
-	Current      string            `json:"current,omitempty"`
-	Preset       string            `json:"preset,omitempty"`
+	Name          string            `json:"name"`
+	Entry         string            `json:"entry"`
+	Args          string            `json:"args"`
+	ReloadCommand string            `json:"reloadCommand,omitempty"`
+	Port          int               `json:"port,omitempty"`
+	Env           map[string]string `json:"env"`
+	Shared        []string          `json:"shared"`
+	Autostart     bool              `json:"autostart"`
+	Restart       Restart           `json:"restart"`
+	Health        Health            `json:"health"`
+	Backup        bool              `json:"backup"`
+	KeepReleases  int               `json:"keepReleases"`
+	Current       string            `json:"current,omitempty"`
+	Preset        string            `json:"preset,omitempty"`
 	// Note is the user's free text about the app.
 	Note string `json:"note,omitempty"`
 }
@@ -83,6 +84,12 @@ func (a *App) Normalize() error {
 	}
 	if strings.ContainsAny(a.Args, "\n\r") {
 		return errors.New("启动参数不能换行")
+	}
+	a.ReloadCommand = strings.TrimSpace(a.ReloadCommand)
+	if a.ReloadCommand != "" {
+		if _, _, err := splitReload(a.ReloadCommand); err != nil {
+			return err
+		}
 	}
 	if a.Port < 0 || a.Port > 65535 {
 		return fmt.Errorf("端口 %d 无效", a.Port)

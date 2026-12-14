@@ -33,11 +33,12 @@ export function FilesPanel({ serverId, info }: { serverId: string; info: Info })
   const [text, setText] = useState("");
   const [loading, setLoading] = useState("");
   const [error, setError] = useState("");
-  const [saving, setSaving] = useState<"" | "save" | "restart">("");
+  const [saving, setSaving] = useState<"" | "save" | "restart" | "reload">("");
   const [pending, setPending] = useState<string | null>(null); // path to open after discarding
   const [creating, setCreating] = useState(false);
   const dirty = !!file && text !== file.content;
   const running = info.status.active === "active";
+  const canReload = !!info.app.reloadCommand || info.app.preset === "caddy";
 
   const load = useCallback(
     async (path: string, isNew = false) => {
@@ -64,27 +65,38 @@ export function FilesPanel({ serverId, info }: { serverId: string; info: Info })
   };
 
   const save = useCallback(
-    async (restart: boolean) => {
+    async (action: "save" | "restart" | "reload") => {
       if (!file) return;
-      setSaving(restart ? "restart" : "save");
+      setSaving(action);
+      let saved = false;
       try {
         const fc = await Apps.writeShared(serverId, name, file.path, text, file.exists ? file.modTime : 0);
         setFile(fc);
         setText(fc.content);
         list.refetch();
-        if (restart) {
-          await Apps.do(serverId, name, "restart");
-          toast.success(`已保存 ${fc.path} 并重启 ${name}`);
+        saved = true;
+        if (action !== "save") {
+          await Apps.do(serverId, name, action);
+          toast.success(`已保存 ${fc.path} 并${action === "reload" ? "热重载" : "重启"} ${name}`);
         } else {
-          toast.success(`已保存 ${fc.path}`, running ? { description: "程序重新读取配置后生效，通常需要重启" } : undefined);
+          toast.success(`已保存 ${fc.path}`, running ? { description: canReload ? "请热重载以应用配置" : "程序重新读取配置后生效，通常需要重启" } : undefined);
         }
       } catch (e) {
-        toastError(e, "保存失败");
+        if (saved && action === "reload") {
+          // A failed Caddy reload may have restored the old file. Keep the
+          // attempted edit in the buffer, with the restored revision as base.
+          try {
+            setFile(await Apps.readShared(serverId, name, file.path));
+          } catch {
+            setError("无法核对服务器文件，请重新读取。");
+          }
+        }
+        toastError(e, !saved ? "保存失败" : action === "reload" ? "热重载失败" : "重启失败");
       } finally {
         setSaving("");
       }
     },
-    [file, text, serverId, name, list, running],
+    [file, text, serverId, name, list, running, canReload],
   );
 
   // ⌘S / Ctrl+S saves.
@@ -92,7 +104,7 @@ export function FilesPanel({ serverId, info }: { serverId: string; info: Info })
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "s") {
         e.preventDefault();
-        if (dirty && !saving) save(false);
+        if (dirty && !saving) save("save");
       }
     };
     window.addEventListener("keydown", onKey);
@@ -168,13 +180,19 @@ export function FilesPanel({ serverId, info }: { serverId: string; info: Info })
                     <RefreshCw />
                   </Button>
                 )}
-                {running && (
-                  <Button size="sm" variant="outline" disabled={(!dirty && file.exists) || !!saving} onClick={() => save(true)}>
+                {running && canReload && (
+                  <Button size="sm" variant="outline" disabled={(!dirty && file.exists) || !!saving} onClick={() => save("reload")}>
+                    {saving === "reload" ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+                    保存并热重载
+                  </Button>
+                )}
+                {running && !canReload && (
+                  <Button size="sm" variant="outline" disabled={(!dirty && file.exists) || !!saving} onClick={() => save("restart")}>
                     {saving === "restart" ? <Loader2 className="animate-spin" /> : <RotateCw />}
                     保存并重启
                   </Button>
                 )}
-                <Button size="sm" disabled={(!dirty && file.exists) || !!saving} onClick={() => save(false)}>
+                <Button size="sm" disabled={(!dirty && file.exists) || !!saving} onClick={() => save("save")}>
                   {saving === "save" ? <Loader2 className="animate-spin" /> : <Save />}
                   保存
                 </Button>

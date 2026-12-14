@@ -38,3 +38,15 @@ func ParseListening(procNetTCP string) map[int]bool {
 	}
 	return ports
 }
+
+// Ports includes the HTTP redirect and ACME listener reserved by the
+// managed Caddy app, even before its first domain is configured.
+func (a App) Ports() []int {
+	if a.Name == "caddy" && a.Preset == "caddy" && a.Port == 443 {
+		return []int{80, 443}
+	}
+	if a.Port > 0 {
+		return []int{a.Port}
+	}
+	return nil
+}

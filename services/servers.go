@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/egoist/mygo"
 
@@ -291,14 +292,16 @@ func (s *Servers) Ports(ctx context.Context, id string) (Ports, error) {
 		// The process is hidden from this user: attribute the socket to
 		// the running app registered on its port.
 		for _, a := range apps {
-			if a.App.Port == l.Port && a.Status.Running() {
+			if slices.Contains(a.App.Ports(), l.Port) && a.Status.Running() {
 				l.App = a.App.Name
 			}
 		}
 	}
 	for _, a := range apps {
-		if a.App.Port > 0 && !listening[a.App.Port] {
-			p.Reserved = append(p.Reserved, ReservedPort{Port: a.App.Port, App: a.App.Name, Running: a.Status.Running()})
+		for _, port := range a.App.Ports() {
+			if !listening[port] {
+				p.Reserved = append(p.Reserved, ReservedPort{Port: port, App: a.App.Name, Running: a.Status.Running()})
+			}
 		}
 	}
 	return p, nil

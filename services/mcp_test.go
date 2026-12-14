@@ -118,7 +118,7 @@ func TestMCP(t *testing.T) {
 		t.Errorf("%d tools", len(byName))
 	}
 	schema, _ := json.Marshal(byName["create_app"].InputSchema)
-	for _, field := range []string{`"entry"`, `"port"`, `"health"`, `"env"`, `"required":["server","name"]`} {
+	for _, field := range []string{`"entry"`, `"reloadCommand"`, `"port"`, `"health"`, `"env"`, `"required":["server","name"]`} {
 		if !strings.Contains(string(schema), field) {
 			t.Errorf("create_app schema lacks %s: %s", field, schema)
 		}

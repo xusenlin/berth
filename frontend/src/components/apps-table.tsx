@@ -102,7 +102,7 @@ function AppRow({ serverId, info, canSort }: { serverId: string; info: Info; can
           </div>
         )}
       </TableCell>
-      <TableCell className="font-mono">{app.port || "-"}</TableCell>
+      <TableCell className="font-mono">{app.preset === "caddy" ? "80, 443" : app.port || "-"}</TableCell>
       <TableCell className="font-mono text-xs">{release(current)}</TableCell>
       <TableCell>
         <AppState status={status} current={current} />

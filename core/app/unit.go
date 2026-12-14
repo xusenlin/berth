@@ -1,7 +1,9 @@
 package app
 
 import (
+	"errors"
 	"maps"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,6 +13,10 @@ import (
 
 // ExpandArgs replaces {{port}} and {{shared}} in the app's arguments.
 func ExpandArgs(a App, env server.Env) string {
+	return expand(a.Args, a, env)
+}
+
+func expand(text string, a App, env server.Env) string {
 	port := ""
 	if a.Port > 0 {
 		port = strconv.Itoa(a.Port)
@@ -18,7 +24,18 @@ func ExpandArgs(a App, env server.Env) string {
 	return strings.NewReplacer(
 		"{{port}}", port,
 		"{{shared}}", PathsOf(env, a.Name).Shared,
-	).Replace(a.Args)
+	).Replace(text)
+}
+
+// ExecReload runs one executable directly, with the same argument syntax
+// as ExecStart. Bare names refer to the current release, never to PATH.
+func splitReload(command string) (string, string, error) {
+	file, args, _ := strings.Cut(command, " ")
+	if strings.ContainsAny(command, "\x00\r\n") || strings.HasSuffix(command, "\\") ||
+		strings.ContainsAny(file, "\t{}") || checkRelPath(strings.TrimPrefix(file, "/")) != nil {
+		return "", "", errors.New("热重载命令需以发布目录内的程序名或绝对路径开头，不能换行或以反斜杠结尾")
+	}
+	return file, strings.TrimSpace(args), nil
 }
 
 // RenderUnit returns the systemd unit file of an app.
@@ -48,6 +65,18 @@ func RenderUnit(a App, env server.Env) string {
 	w("[Service]")
 	w("WorkingDirectory=", unitQuote(p.Current))
 	w("ExecStart=", exec)
+	if a.ReloadCommand != "" {
+		if file, args, err := splitReload(a.ReloadCommand); err == nil {
+			if !path.IsAbs(file) {
+				file = p.Current + "/" + file
+			}
+			reload := unitQuote(file)
+			if args != "" {
+				reload += " " + escapePercent(expand(args, a, env))
+			}
+			w("ExecReload=", reload)
+		}
+	}
 	w("EnvironmentFile=-", unitQuote(p.EnvFile))
 	w("Restart=", string(a.Restart))
 	w("RestartSec=3")

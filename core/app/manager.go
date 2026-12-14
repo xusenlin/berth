@@ -228,8 +228,10 @@ func (m *Manager) UsedPorts(ctx context.Context, except string) (map[int]bool, e
 		return nil, err
 	}
 	for _, a := range apps {
-		if a.App.Name != except && a.App.Port > 0 {
-			used[a.App.Port] = true
+		if a.App.Name != except {
+			for _, port := range a.App.Ports() {
+				used[port] = true
+			}
 		}
 	}
 	return used, nil
@@ -395,18 +397,27 @@ const (
 	ActionStart   Action = "start"
 	ActionStop    Action = "stop"
 	ActionRestart Action = "restart"
+	ActionReload  Action = "reload"
 )
 
-// Do starts, stops or restarts an app.
+// Do runs a lifecycle action. Reload never falls back to restarting.
 func (m *Manager) Do(ctx context.Context, name string, act Action) error {
 	switch act {
-	case ActionStart, ActionRestart:
+	case ActionStart, ActionRestart, ActionReload:
 		info, err := m.Get(ctx, name)
 		if err != nil {
 			return err
 		}
 		if info.Current == "" {
 			return errors.New("还没有发布过版本，请先发版")
+		}
+		if act == ActionReload {
+			if info.App.ReloadCommand == "" {
+				return errors.New("应用未配置热重载命令")
+			}
+			if info.Status.Active != "active" {
+				return errors.New("应用未运行，无法热重载")
+			}
 		}
 	case ActionStop:
 	default:

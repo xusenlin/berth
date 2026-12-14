@@ -7,6 +7,7 @@ import { AppsTable } from "@/components/apps-table";
 import { Confirm } from "@/components/confirm";
 import { Code } from "@/components/copy";
 import { PageHeader } from "@/components/page-header";
+import { DomainsPanel } from "@/components/domains-panel";
 import { TasksPanel } from "@/components/tasks-panel";
 import { PortsPanel } from "@/components/ports-panel";
 import { RestoreDialog } from "@/components/restore-dialog";
@@ -33,7 +34,7 @@ import { Servers, type Env, type Overview } from "@/mygo";
 
 export function ServerPage({ serverId }: { serverId: string }) {
   const qc = useQueryClient();
-  const { go } = useNav();
+  const { go, route } = useNav();
   const { view, offline, conn, connecting, ready, env, connect, disconnect } = useServerLink(serverId);
   const overview = useOverview(serverId, ready);
   const apps = useApps(serverId, ready && !!env?.systemd);
@@ -41,7 +42,7 @@ export function ServerPage({ serverId }: { serverId: string }) {
   const [editing, setEditing] = useState(false);
   const [creating, setCreating] = useState(false);
   const [restoring, setRestoring] = useState(false);
-  const [tab, setTab] = useState("apps");
+  const [tab, setTab] = useState(route.tab ?? "apps");
 
   const del = useMutation({
     mutationFn: () => Servers.delete(serverId),
@@ -73,6 +74,7 @@ export function ServerPage({ serverId }: { serverId: string }) {
                 qc.invalidateQueries({ queryKey: keys.apps(serverId) });
                 qc.invalidateQueries({ queryKey: keys.ports(serverId) });
                 qc.invalidateQueries({ queryKey: keys.tasks(serverId) });
+                qc.invalidateQueries({ queryKey: keys.domains(serverId) });
               }}
             >
               <RefreshCw className={cn(connecting && "animate-spin")} />
@@ -169,12 +171,13 @@ export function ServerPage({ serverId }: { serverId: string }) {
 
         {ready && env?.systemd && (
           <Tabs value={tab} onValueChange={setTab}>
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <TabsList>
                 <TabsTrigger value="apps">应用 {apps.data && <span className="text-muted-foreground">{apps.data.length}</span>}</TabsTrigger>
                 <TabsTrigger value="ports">
                   端口 {ports.data && <span className="text-muted-foreground">{ports.data.listeners.filter((l) => l.proto === "tcp").length}</span>}
                 </TabsTrigger>
+                <TabsTrigger value="domains">域名管理</TabsTrigger>
                 <TabsTrigger value="tasks">定时任务</TabsTrigger>
               </TabsList>
               {tab === "apps" && (
@@ -195,6 +198,9 @@ export function ServerPage({ serverId }: { serverId: string }) {
             </TabsContent>
             <TabsContent value="ports" className="mt-4">
               <PortsPanel serverId={serverId} ports={ports.data} />
+            </TabsContent>
+            <TabsContent value="domains" className="mt-4">
+              <DomainsPanel serverId={serverId} apps={apps.data ?? []} />
             </TabsContent>
             <TabsContent value="tasks" className="mt-4">
               <TasksPanel serverId={serverId} env={env} />

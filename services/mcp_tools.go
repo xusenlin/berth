@@ -25,7 +25,8 @@ const mcpInstructions = `Berth deploys Linux programs to servers over SSH and ru
 - An app is a program on one server: app.json (entry, args, port, env, health check…), releases/ (one directory per deploy) and shared/ (data kept across releases, e.g. a database).
 - To ship code: build it for the server's arch (list_servers shows it, e.g. x86_64 → GOOS=linux GOARCH=amd64), then deploy the local file (an executable, .zip or .tar.gz). check_deploy validates it first. A release that fails its health check is rolled back automatically; the result carries the journal lines.
 - Apps with backup on get shared/ archived on the server before each deploy (the latest 20 are kept) and restored when the deploy rolls back.
-- New settings (update_app) reach a running app when it restarts.
+- After editing shared configuration, use app_action with action "reload" if list_apps shows canReload. get_app shows the configured reloadCommand. Reload never starts or restarts an app. Changes to startup arguments and environment require restart.
+- For Berth-managed Caddy, read_shared_file "Caddyfile" maps domains to apps. Keep the global block and "# app: NAME" markers, use one domain per site with reverse_proxy 127.0.0.1:PORT. For load balancing, keep the marked app first and put the other upstream addresses on the same reverse_proxy line, with lb_policy in its indented block. Only balance replicas of the same service. Releases named caddy_*_ratelimit_linux_*.tar.gz include mholt/caddy-ratelimit: use rate_limit with a unique zone, key {client_ip}, events and window when requested. Preserve existing custom directives. Write with modTime, then app_action reload and query_logs for caddy and the target app. On failure re-read the file before retrying. Do not read TLS private keys.
 - Environment variable values are hidden from you, as they often hold passwords: get_app shows names and lengths. Set them with update_app setEnv.`
 
 // Handlers return objects, never bare arrays: MCP requires
@@ -77,7 +78,7 @@ func (s *MCPServer) addTools() {
 		Description: "Replace the free-text note of an app, shown to the user in Berth."},
 		s.setNote)
 	mcp.AddTool(s.tool, &mcp.Tool{Name: "app_action", Annotations: destructive,
-		Description: "Start, stop or restart an app."},
+		Description: "Start, stop, restart or reload an app. Reload requires a running app with a configured reloadCommand."},
 		s.appAction)
 	mcp.AddTool(s.tool, &mcp.Tool{Name: "check_deploy", Annotations: ro,
 		Description: "Inspect a local release file before deploying it: its kind, size, architecture against the server's, Go build info, and warnings such as low disk space."},
@@ -191,6 +192,7 @@ func (s *MCPServer) listPorts(ctx context.Context, _ *mcp.CallToolRequest, in se
 }
 
 type mcpApp struct {
+	CanReload bool   `json:"canReload"`
 	Name      string `json:"name"`
 	Active    string `json:"active"`
 	Sub       string `json:"sub,omitempty"`
@@ -212,7 +214,7 @@ func (s *MCPServer) listApps(ctx context.Context, _ *mcp.CallToolRequest, in ser
 	}
 	out := []mcpApp{}
 	for _, i := range infos {
-		out = append(out, mcpApp{Name: i.App.Name, Active: i.Status.Active, Sub: i.Status.Sub, Port: i.App.Port,
+		out = append(out, mcpApp{Name: i.App.Name, CanReload: i.App.ReloadCommand != "" || i.App.Preset == "caddy", Active: i.Status.Active, Sub: i.Status.Sub, Port: i.App.Port,
 			Current: i.Current, Autostart: i.App.Autostart, Note: i.App.Note, Error: i.Error})
 	}
 	return nil, map[string]any{"apps": out}, nil
@@ -366,15 +368,16 @@ func (s *MCPServer) writeShared(ctx context.Context, _ *mcp.CallToolRequest, in 
 // appFields are the settings create_app and update_app take; nil keeps the
 // value of the preset or of the app.
 type appFields struct {
-	Entry        *string     `json:"entry,omitempty" jsonschema:"executable to run, relative to the release directory, e.g. myapp or bin/server"`
-	Args         *string     `json:"args,omitempty" jsonschema:"command-line arguments; {{port}} and {{shared}} are replaced"`
-	Port         *int        `json:"port,omitempty" jsonschema:"port the app listens on, 0 for none"`
-	Shared       []string    `json:"shared,omitempty" jsonschema:"paths relative to the release directory that link into shared/ and so persist across releases, e.g. data or config.yaml"`
-	Autostart    *bool       `json:"autostart,omitempty" jsonschema:"start at boot"`
-	Restart      *string     `json:"restart,omitempty" jsonschema:"systemd restart policy: on-failure, always or no"`
-	Health       *app.Health `json:"health,omitempty" jsonschema:"health check after start: type process, tcp (needs port), http (needs port; path such as /health) or none; timeout in seconds"`
-	Backup       *bool       `json:"backup,omitempty" jsonschema:"archive shared/ on the server before each deploy and restore it if the deploy rolls back"`
-	KeepReleases *int        `json:"keepReleases,omitempty" jsonschema:"releases kept for rollback"`
+	ReloadCommand *string     `json:"reloadCommand,omitempty" jsonschema:"optional ExecReload command: release-relative executable or absolute path, then arguments with {{shared}} or {{port}}; empty disables reload"`
+	Entry         *string     `json:"entry,omitempty" jsonschema:"executable to run, relative to the release directory, e.g. myapp or bin/server"`
+	Args          *string     `json:"args,omitempty" jsonschema:"command-line arguments; {{port}} and {{shared}} are replaced"`
+	Port          *int        `json:"port,omitempty" jsonschema:"port the app listens on, 0 for none"`
+	Shared        []string    `json:"shared,omitempty" jsonschema:"paths relative to the release directory that link into shared/ and so persist across releases, e.g. data or config.yaml"`
+	Autostart     *bool       `json:"autostart,omitempty" jsonschema:"start at boot"`
+	Restart       *string     `json:"restart,omitempty" jsonschema:"systemd restart policy: on-failure, always or no"`
+	Health        *app.Health `json:"health,omitempty" jsonschema:"health check after start: type process, tcp (needs port), http (needs port; path such as /health) or none; timeout in seconds"`
+	Backup        *bool       `json:"backup,omitempty" jsonschema:"archive shared/ on the server before each deploy and restore it if the deploy rolls back"`
+	KeepReleases  *int        `json:"keepReleases,omitempty" jsonschema:"releases kept for rollback"`
 }
 
 func (f appFields) apply(a *app.App) {
@@ -385,6 +388,7 @@ func (f appFields) apply(a *app.App) {
 	}
 	set(&a.Entry, f.Entry)
 	set(&a.Args, f.Args)
+	set(&a.ReloadCommand, f.ReloadCommand)
 	if f.Restart != nil {
 		a.Restart = app.Restart(*f.Restart)
 	}
@@ -504,7 +508,7 @@ func (s *MCPServer) setNote(ctx context.Context, _ *mcp.CallToolRequest, in note
 type actionArg struct {
 	Server string `json:"server" jsonschema:"server name or id"`
 	App    string `json:"app" jsonschema:"app name"`
-	Action string `json:"action" jsonschema:"start, stop or restart"`
+	Action string `json:"action" jsonschema:"start, stop, restart or reload"`
 }
 
 func (s *MCPServer) appAction(ctx context.Context, _ *mcp.CallToolRequest, in actionArg) (*mcp.CallToolResult, any, error) {

@@ -132,6 +132,15 @@ export function AppForm({
           <Input className="font-mono" value={a.args} onChange={(e) => set("args", e.target.value)} placeholder="serve --http=0.0.0.0:{{port}}" />
         </Field>
         <Field
+          label="热重载命令"
+          className="col-span-6"
+          hint={a.preset === "caddy" ? "内置 Caddy 通过本机管理套接字加载配置，失败时恢复原文件。" :
+            "可留空。程序路径相对于当前发布目录，也可使用绝对路径。参数支持 {{shared}}、{{port}} 和 $MAINPID。由 systemd 直接执行。"}
+        >
+          <Input className="font-mono" value={a.reloadCommand ?? ""} readOnly={a.preset === "caddy"}
+            onChange={(e) => set("reloadCommand", e.target.value)} placeholder={a.preset === "caddy" ? "首次热重载时自动配置" : "myapp reload --config {{shared}}/config.yaml"} />
+        </Field>
+        <Field
           label="端口"
           className="col-span-2"
           hint={conflict ? <span className="text-destructive">{conflict}</span> : "可留空；程序也能从环境变量 PORT 读取"}

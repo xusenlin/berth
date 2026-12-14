@@ -16,7 +16,7 @@ import { keys, useReleases } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { Apps, type Event, type Info, type Preflight, type Result, type Step } from "@/mygo";
 
-const deployLabels: Record<Step, string> = {
+export const deployLabels: Record<Step, string> = {
   check: "检查文件",
   upload: "上传",
   link: "链接持久路径",
