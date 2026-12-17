@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Channel } from "mygo-runtime";
-import { ArrowUpRight, Globe, Loader2, LockKeyhole, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowUpRight, Copy, FileText, Globe, Loader2, LockKeyhole, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Confirm } from "@/components/confirm";
 import { Code } from "@/components/copy";
@@ -9,12 +9,12 @@ import { deployLabels } from "@/components/deploy-panel";
 import { AppState } from "@/components/status";
 import { applyEvent, Steps, type StepView } from "@/components/steps";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { message } from "@/lib/errors";
+import { message, toastError } from "@/lib/errors";
 import { useNav } from "@/lib/nav";
 import { keys } from "@/lib/queries";
 import { Apps, Servers, type Binding, type Event, type Info } from "@/mygo";
@@ -95,7 +95,10 @@ export function DomainsPanel({ serverId, apps }: { serverId: string; apps: Info[
       {problem && (
         <div role="alert" className="surface flex items-center justify-between gap-4 p-4">
           <span className="text-destructive selectable break-all">{problem}</span>
-          {caddy && <Button variant="outline" size="sm" onClick={() => openApp("overview")}>查看应用</Button>}
+          <div className="flex gap-1">
+            {state?.release && <CaddyfileButton serverId={serverId} />}
+            {caddy && <Button variant="outline" size="sm" onClick={() => openApp("overview")}>查看应用</Button>}
+          </div>
         </div>
       )}
       {state && !problem && !state.release && !install.isPending && (
@@ -126,7 +129,7 @@ export function DomainsPanel({ serverId, apps }: { serverId: string; apps: Info[
               {withRateLimit && <span className="text-muted-foreground text-xs">含限流模块</span>}
               {caddy && <AppState status={caddy.status} current={caddy.current} className="text-muted-foreground text-xs" />}
             </div>
-            <div className="flex gap-1">
+            <div className="flex flex-wrap gap-1">
               <Confirm
                 trigger={<Button size="sm" variant="ghost" disabled={pending}>{version === state.bundled && withRateLimit ? "重新发布" : `发布内置版 v${state.bundled}`}</Button>}
                 title={`发布 Caddy v${state.bundled}？`}
@@ -134,6 +137,7 @@ export function DomainsPanel({ serverId, apps }: { serverId: string; apps: Info[
                 action="发布"
                 onConfirm={() => install.mutate(state.release)}
               />
+              <CaddyfileButton serverId={serverId} />
               <Button size="sm" variant="ghost" onClick={() => openApp("logs")}>日志</Button>
               <Button size="sm" variant="outline" onClick={() => openApp("overview")}>管理应用<ArrowUpRight /></Button>
             </div>
@@ -238,5 +242,69 @@ export function DomainsPanel({ serverId, apps }: { serverId: string; apps: Info[
         </Dialog>
       )}
     </div>
+  );
+}
+
+function CaddyfileButton({ serverId }: { serverId: string }) {
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="ghost"><FileText />查看 Caddyfile</Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-3xl">
+        <CaddyfilePreview serverId={serverId} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// Mount the query only while the dialog is open. Read the file itself so
+// custom directives are visible even if the domain parser rejects a site.
+function CaddyfilePreview({ serverId }: { serverId: string }) {
+  const file = useQuery({
+    queryKey: ["caddyfile", serverId],
+    queryFn: () => Apps.readShared(serverId, "caddy", "Caddyfile"),
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const content = file.data?.exists ? file.data.content : "";
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(content);
+      toast.success("已复制 Caddyfile");
+    } catch (err) {
+      toastError(err, "复制失败");
+    }
+  }
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>Caddyfile</DialogTitle>
+        <DialogDescription className="flex items-center gap-2 text-xs">
+          <span className="selectable font-mono">caddy/shared/Caddyfile</span>
+          <span>只读</span>
+        </DialogDescription>
+      </DialogHeader>
+      {file.isPending ? (
+        <p role="status" className="text-muted-foreground flex items-center gap-2 py-6 text-sm"><Loader2 className="size-4 animate-spin" />正在读取配置…</p>
+      ) : file.isError ? (
+        <p role="alert" className="selectable text-destructive max-h-40 overflow-auto break-all text-sm">{message(file.error)}</p>
+      ) : !content ? (
+        <p className="text-muted-foreground py-6 text-sm">{file.data.exists ? "Caddyfile 为空" : "未找到 caddy/shared/Caddyfile"}</p>
+      ) : (
+        <pre tabIndex={0} aria-label="Caddyfile 内容" className="selectable bg-terminal max-h-[60dvh] min-w-0 overflow-auto rounded-lg border p-4 font-mono text-xs leading-5 whitespace-pre-wrap break-all [tab-size:2]">
+          {content}
+        </pre>
+      )}
+      <DialogFooter>
+        <Button variant="ghost" disabled={file.isFetching} onClick={() => file.refetch()}>
+          <RefreshCw className={file.isFetching ? "animate-spin" : undefined} />刷新
+        </Button>
+        <Button variant="outline" disabled={!content || file.isError || file.isFetching} onClick={copy}><Copy />复制全文</Button>
+        <DialogClose asChild><Button>关闭</Button></DialogClose>
+      </DialogFooter>
+    </>
   );
 }
